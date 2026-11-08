@@ -1,0 +1,4 @@
+id,name,model_id:id,group_id:id,operation,domain
+access_ai_copilot_session_user,ai.copilot.session.user,model_ai_copilot_session,base.group_user,crud,
+access_ai_copilot_message_user,ai.copilot.message.user,model_ai_copilot_message,base.group_user,crud,
+access_ai_copilot_engine_user,ai.copilot.engine.user,model_ai_copilot_engine,base.group_user,crud,
