@@ -48,6 +48,10 @@
                                            decoration-info="role == 'user'"
                                            decoration-success="role == 'assistant'"/>
                                     <field name="context_page_title"/>
+                                    <field name="response_mode" widget="badge" optional="show"
+                                           decoration-warning="response_mode == 'fallback'"
+                                           decoration-success="response_mode == 'llm'"/>
+                                    <field name="latency_ms" optional="show"/>
                                     <field name="content"/>
                                 </list>
                             </field>
@@ -55,6 +59,25 @@
                     </notebook>
                 </sheet>
             </form>
+        </field>
+    </record>
+
+    <!-- Session Search View -->
+    <record id="view_ai_copilot_session_search" model="ir.ui.view">
+        <field name="name">ai.copilot.session.search</field>
+        <field name="model">ai.copilot.session</field>
+        <field name="arch" type="xml">
+            <search string="Cari Sesi AI Copilot">
+                <field name="name"/>
+                <field name="context_model"/>
+                <field name="context_page_title"/>
+                <field name="user_id"/>
+                <filter name="my_sessions" string="Sesi Saya" domain="[('user_id', '=', uid)]"/>
+                <group>
+                    <filter name="group_by_user" string="Pengguna" context="{'group_by': 'user_id'}"/>
+                    <filter name="group_by_model" string="Model Halaman" context="{'group_by': 'context_model'}"/>
+                </group>
+            </search>
         </field>
     </record>
 

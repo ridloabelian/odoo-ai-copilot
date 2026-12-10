@@ -1,3 +1,4 @@
 # -*- coding: utf-8 -*-
-from . import models
-from . import controllers
+if __package__:
+    from . import models
+    from . import controllers

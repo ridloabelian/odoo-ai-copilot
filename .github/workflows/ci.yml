@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python test dependencies
+        run: python -m pip install --upgrade pip && pip install pytest requests
+
+      - name: Compile Python files
+        run: |
+          python -m py_compile \
+            __init__.py \
+            __manifest__.py \
+            controllers/__init__.py \
+            controllers/main.py \
+            models/__init__.py \
+            models/ai_copilot_session.py \
+            models/ai_copilot_engine.py \
+            tests/__init__.py \
+            tests/test_ai_copilot.py \
+            tests/test_engine_unit.py
+
+      - name: Validate XML, CSV security, and manifest assets
+        run: |
+          python -c "
+          import ast, csv, pathlib, xml.etree.ElementTree as ET
+
+          for xml_path in ['data/ir_config_parameter_data.xml', 'views/ai_copilot_views.xml', 'static/src/components/ai_copilot.xml']:
+              tree = ET.parse(xml_path)
+              if xml_path == 'views/ai_copilot_views.xml':
+                  for search in tree.findall('.//search'):
+                      for grp in search.findall('.//group'):
+                          assert 'expand' not in grp.attrib and 'string' not in grp.attrib, f'Invalid attr on search group: {grp.attrib}'
+
+          with open('security/ir.access.csv', newline='', encoding='utf-8') as fh:
+              rows = list(csv.reader(fh))
+          assert rows[0] == ['id', 'name', 'model_id:id', 'group_id:id', 'operation', 'domain']
+          assert all(len(r) == 6 for r in rows), 'All CSV rows must have 6 columns'
+
+          manifest = ast.literal_eval(pathlib.Path('__manifest__.py').read_text(encoding='utf-8'))
+          for rel in manifest.get('data', []) + manifest.get('images', []):
+              assert pathlib.Path(rel).exists(), f'Missing manifest file: {rel}'
+          for bundle in manifest.get('assets', {}).values():
+              for asset in bundle:
+                  rel = asset.removeprefix('odoo_ai_copilot/')
+                  assert pathlib.Path(rel).exists(), f'Missing asset file: {rel}'
+          print('XML, CSV, and manifest checks passed.')
+          "
+
+      - name: Run Python unit tests
+        run: pytest tests/test_engine_unit.py -v
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Check JavaScript syntax and run frontend tests
+        run: |
+          node --input-type=module --check < static/src/utils/copilot_utils.js
+          node --input-type=module --check < static/src/components/ai_copilot.js
+          node --test tests/test_frontend.mjs

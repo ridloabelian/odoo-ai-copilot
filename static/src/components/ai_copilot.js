@@ -4,6 +4,12 @@ import { Component, markup, onMounted, onWillUnmount, proxy, useProps } from "@o
 import { registry } from "@web/core/registry";
 import { useService } from "@web/core/utils/hooks";
 import { standardActionServiceProps } from "@web/webclient/actions/action_plugin";
+import {
+    buildQuickPrompts,
+    extractPageContextFromParts,
+    formatMarkdownToRawHtml,
+    hasPageContextChanged,
+} from "../utils/copilot_utils";
 
 // Shared reactive singleton state across Systray, Floating Drawer & Studio Action
 const sharedCopilotState = proxy({
@@ -12,21 +18,36 @@ const sharedCopilotState = proxy({
     loading: false,
     initialized: false,
     showConfig: false,
+    showHistory: false,
+    testingConnection: false,
+    connectionTestResult: null,
+    copiedMsgId: null,
     sessionId: null,
     sessionName: "Sesi AI Copilot",
     inputPrompt: "",
+    studioPrompt: "",
     messages: [],
+    recentSessions: [],
+    capabilities: {},
     config: {
         endpoint: "",
-        model: "gemini-3.8-flash-combo",
+        model: "gpt-4o-mini",
         has_api_key: false,
         masked_api_key: "",
         is_admin: false,
+        max_tool_loops: 4,
+        timeout: 45,
+        response_language: "id",
+        custom_instructions: "",
     },
     configForm: {
         endpoint: "",
         model: "",
         apiKey: "",
+        max_tool_loops: 4,
+        timeout: 45,
+        response_language: "id",
+        custom_instructions: "",
     },
     pageContext: {
         page_title: "Dashboard",
@@ -38,6 +59,8 @@ const sharedCopilotState = proxy({
     },
 });
 
+let activePanelInstance = null;
+
 function extractPageContext(actionService) {
     let ctrl = null;
     try {
@@ -45,149 +68,34 @@ function extractPageContext(actionService) {
     } catch {
         ctrl = null;
     }
-
-    const action = ctrl?.action || {};
-    const props = ctrl?.props || {};
-    const state = ctrl?.state || ctrl?.currentState || {};
-
-    let model = props.resModel || action.res_model || null;
-    let resId = state.resId || props.resId || action.res_id || null;
-    let viewType = ctrl?.view?.type || props.type || (action.tag ? "client_action" : null);
-    let pageTitle =
-        ctrl?.displayName ||
-        action.display_name ||
-        action.name ||
-        document.title.replace(/\s*-\s*Amal Produktif ERP.*$/i, "").replace(/\s*-\s*Odoo.*$/i, "") ||
-        "Halaman Aktif";
-
-    // Parse URL fallback for Odoo 20 path routing (/odoo/<model>/<id>)
-    const path = window.location.pathname || "";
-    if (!model && path.startsWith("/odoo/")) {
-        const segments = path.replace(/^\/odoo\//, "").split("/").filter(Boolean);
-        for (let i = 0; i < segments.length; i++) {
-            const seg = segments[i];
-            if (seg.includes(".") && !seg.startsWith("action-")) {
-                model = seg.replace(/^m-/, "");
-                if (segments[i + 1] && /^\d+$/.test(segments[i + 1])) {
-                    resId = parseInt(segments[i + 1], 10);
-                    viewType = viewType || "form";
-                }
-                break;
-            }
-        }
-    }
-
-    if (typeof resId === "string" && /^\d+$/.test(resId)) {
-        resId = parseInt(resId, 10);
-    } else if (typeof resId !== "number") {
-        resId = null;
-    }
-
-    const rawDomain = props.domain || action.domain || [];
-    const safeDomain = Array.isArray(rawDomain) ? rawDomain : [];
-
-    return {
-        page_title: pageTitle,
-        model: model || null,
-        res_id: resId || null,
-        view_type: viewType || null,
-        domain: safeDomain,
-        url_path: window.location.pathname + window.location.search,
-    };
+    return extractPageContextFromParts({
+        ctrl,
+        pathname: window.location.pathname || "",
+        search: window.location.search || "",
+        docTitle: document.title || "",
+    });
 }
 
-function formatMarkdownToHtml(rawText) {
-    if (!rawText) {
-        return markup("");
+async function openSharedCopilotDrawer(actionService, { initialPrompt = null, sessionId = null } = {}) {
+    const nextCtx = extractPageContext(actionService);
+    if (hasPageContextChanged(sharedCopilotState.pageContext, nextCtx)) {
+        sharedCopilotState.pageContext = nextCtx;
     }
-    // 1. Escape raw HTML tags first for safety
-    let html = String(rawText)
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;");
-
-    // 2. Code blocks ```lang ... ```
-    html = html.replace(/```(?:\w+)?\n([\s\S]*?)```/g, (_, code) => {
-        return `<pre><code>${code.trim()}</code></pre>`;
-    });
-
-    // 3. Markdown Tables
-    html = html.replace(
-        /((?:^\|.+\|\s*\n)+)/gm,
-        (tableBlock) => {
-            const rows = tableBlock
-                .trim()
-                .split("\n")
-                .map((r) => r.trim())
-                .filter((r) => r.startsWith("|") && r.endsWith("|"));
-            if (rows.length < 2) {
-                return tableBlock;
-            }
-            let out = '<div class="table-responsive"><table>';
-            let inBody = false;
-            rows.forEach((row, idx) => {
-                const cells = row
-                    .slice(1, -1)
-                    .split("|")
-                    .map((c) => c.trim());
-                if (idx === 1 && cells.every((c) => /^[-:\s]+$/.test(c))) {
-                    return;
-                }
-                if (idx === 0) {
-                    out += "<thead><tr>" + cells.map((c) => `<th>${c}</th>`).join("") + "</tr></thead>";
-                } else {
-                    if (!inBody) {
-                        out += "<tbody>";
-                        inBody = true;
-                    }
-                    out += "<tr>" + cells.map((c) => `<td>${c}</td>`).join("") + "</tr>";
-                }
-            });
-            if (inBody) {
-                out += "</tbody>";
-            }
-            out += "</table></div>";
-            return out;
-        }
-    );
-
-    // 4. Headings, Bold, Italic, Inline Code
-    html = html
-        .replace(/^####\s+(.+)$/gm, '<h6 class="fw-bold mt-2 mb-1">$1</h6>')
-        .replace(/^###\s+(.+)$/gm, '<h6 class="fw-bold text-success mt-2 mb-1">$1</h6>')
-        .replace(/^##\s+(.+)$/gm, '<h5 class="fw-bold text-success mt-2 mb-1">$1</h5>')
-        .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
-        .replace(/`([^`\n]+)`/g, '<code class="px-1 rounded bg-light text-danger">$1</code>');
-
-    // 5. Bullet lists & line breaks
-    const lines = html.split("\n");
-    const processed = [];
-    let inList = false;
-    for (const line of lines) {
-        const bulletMatch = line.match(/^\s*[-*]\s+(.+)$/);
-        if (bulletMatch) {
-            if (!inList) {
-                processed.push('<ul class="ps-3 mb-2">');
-                inList = true;
-            }
-            processed.push(`<li>${bulletMatch[1]}</li>`);
-        } else {
-            if (inList) {
-                processed.push("</ul>");
-                inList = false;
-            }
-            if (line.trim() === "") {
-                processed.push("<br/>");
-            } else {
-                processed.push(`<div>${line}</div>`);
-            }
-        }
+    sharedCopilotState.isOpen = true;
+    if (!activePanelInstance) {
+        return;
     }
-    if (inList) {
-        processed.push("</ul>");
+    if (sessionId) {
+        await activePanelInstance.selectSession(sessionId);
+    } else {
+        await activePanelInstance.ensureSessionLoaded();
     }
-
-    return markup(processed.join(""));
+    if (initialPrompt && String(initialPrompt).trim()) {
+        sharedCopilotState.inputPrompt = String(initialPrompt).trim();
+        await activePanelInstance.sendMessage();
+    } else {
+        activePanelInstance.scrollToBottom();
+    }
 }
 
 // ============================================================================
@@ -202,9 +110,12 @@ export class AiCopilotSystray extends Component {
         this.uiState = sharedCopilotState;
     }
 
-    toggleCopilot() {
-        this.uiState.pageContext = extractPageContext(this.action);
-        this.uiState.isOpen = !this.uiState.isOpen;
+    async toggleCopilot() {
+        if (this.uiState.isOpen) {
+            this.uiState.isOpen = false;
+            return;
+        }
+        await openSharedCopilotDrawer(this.action);
     }
 }
 
@@ -226,6 +137,7 @@ export class AiCopilotFloatingPanel extends Component {
         this.action = useService("action");
         this.notification = useService("notification");
         this.uiState = sharedCopilotState;
+        activePanelInstance = this;
 
         this._onKeyDown = (ev) => {
             if (ev.altKey && (ev.key === "a" || ev.key === "A")) {
@@ -241,6 +153,7 @@ export class AiCopilotFloatingPanel extends Component {
         };
 
         this._contextTimer = null;
+        this._copyTimer = null;
 
         onMounted(() => {
             window.addEventListener("keydown", this._onKeyDown);
@@ -256,11 +169,17 @@ export class AiCopilotFloatingPanel extends Component {
             if (this._contextTimer) {
                 clearInterval(this._contextTimer);
             }
+            if (this._copyTimer) {
+                clearTimeout(this._copyTimer);
+            }
+            if (activePanelInstance === this) {
+                activePanelInstance = null;
+            }
         });
     }
 
-    async ensureSessionLoaded() {
-        if (this.uiState.initialized) {
+    async ensureSessionLoaded(force = false) {
+        if (this.uiState.initialized && !force) {
             return;
         }
         try {
@@ -281,19 +200,33 @@ export class AiCopilotFloatingPanel extends Component {
         this.uiState.sessionId = data.session_id;
         this.uiState.sessionName = data.session_name || "Sesi AI Copilot";
         this.uiState.messages = data.messages || [];
+        if (Array.isArray(data.recent_sessions)) {
+            this.uiState.recentSessions = data.recent_sessions;
+        }
+        if (data.capabilities) {
+            this.uiState.capabilities = data.capabilities;
+        }
         if (data.config) {
             this.uiState.config = data.config;
-            this.uiState.configForm.endpoint = data.config.endpoint || "";
-            this.uiState.configForm.model = data.config.model || "";
+            this.syncConfigForm(data.config);
         }
         this.scrollToBottom();
     }
 
+    syncConfigForm(cfg) {
+        if (!cfg) {
+            return;
+        }
+        this.uiState.configForm.endpoint = cfg.endpoint || "";
+        this.uiState.configForm.model = cfg.model || "";
+        this.uiState.configForm.max_tool_loops = cfg.max_tool_loops || 4;
+        this.uiState.configForm.timeout = cfg.timeout || 45;
+        this.uiState.configForm.response_language = cfg.response_language || "id";
+        this.uiState.configForm.custom_instructions = cfg.custom_instructions || "";
+    }
+
     async openDrawer() {
-        this.refreshPageContext();
-        this.uiState.isOpen = true;
-        await this.ensureSessionLoaded();
-        this.scrollToBottom();
+        await openSharedCopilotDrawer(this.action);
     }
 
     closeDrawer() {
@@ -306,10 +239,19 @@ export class AiCopilotFloatingPanel extends Component {
 
     toggleConfigPanel() {
         this.uiState.showConfig = !this.uiState.showConfig;
-        if (this.uiState.showConfig && this.uiState.config) {
-            this.uiState.configForm.endpoint = this.uiState.config.endpoint || "";
-            this.uiState.configForm.model = this.uiState.config.model || "";
+        if (this.uiState.showConfig) {
+            this.uiState.showHistory = false;
+            this.uiState.connectionTestResult = null;
+            this.syncConfigForm(this.uiState.config);
             this.uiState.configForm.apiKey = "";
+        }
+    }
+
+    async toggleHistoryPanel() {
+        this.uiState.showHistory = !this.uiState.showHistory;
+        if (this.uiState.showHistory) {
+            this.uiState.showConfig = false;
+            await this.ensureSessionLoaded();
         }
     }
 
@@ -319,8 +261,14 @@ export class AiCopilotFloatingPanel extends Component {
                 this.uiState.configForm.endpoint,
                 this.uiState.configForm.model,
                 this.uiState.configForm.apiKey || null,
+                Number(this.uiState.configForm.max_tool_loops) || 4,
+                Number(this.uiState.configForm.timeout) || 45,
+                this.uiState.configForm.response_language || "id",
+                this.uiState.configForm.custom_instructions || "",
             ]);
             this.uiState.config = cfg;
+            this.syncConfigForm(cfg);
+            this.uiState.configForm.apiKey = "";
             this.uiState.showConfig = false;
             this.notification.add("Konfigurasi AI Copilot berhasil disimpan.", { type: "success" });
         } catch (err) {
@@ -330,67 +278,35 @@ export class AiCopilotFloatingPanel extends Component {
         }
     }
 
+    async testConnection() {
+        if (this.uiState.testingConnection) {
+            return;
+        }
+        this.uiState.testingConnection = true;
+        this.uiState.connectionTestResult = null;
+        try {
+            const res = await this.orm.call("ai.copilot.engine", "test_copilot_connection", []);
+            this.uiState.connectionTestResult = res;
+        } catch (err) {
+            this.uiState.connectionTestResult = {
+                ok: false,
+                latency_ms: 0,
+                message: err.message || String(err),
+            };
+        } finally {
+            this.uiState.testingConnection = false;
+        }
+    }
+
     refreshPageContext() {
-        this.uiState.pageContext = extractPageContext(this.action);
+        const nextCtx = extractPageContext(this.action);
+        if (hasPageContextChanged(this.uiState.pageContext, nextCtx)) {
+            this.uiState.pageContext = nextCtx;
+        }
     }
 
     getQuickPrompts() {
-        const ctx = this.uiState.pageContext || {};
-        if (ctx.model && ctx.res_id) {
-            return [
-                {
-                    icon: "fa-file-text-o",
-                    label: "Ringkas record ini",
-                    prompt: `Tolong jelaskan dan ringkas seluruh informasi penting dari record ${ctx.model} #${ctx.res_id} di halaman ini.`,
-                },
-                {
-                    icon: "fa-check-circle-o",
-                    label: "Audit kelengkapan data",
-                    prompt: `Periksa apakah ada field penting yang masih kosong atau perlu ditindaklanjuti pada record ${ctx.model} #${ctx.res_id} ini.`,
-                },
-                {
-                    icon: "fa-bar-chart",
-                    label: "Bandingkan dengan total",
-                    prompt: `Berapa total keseluruhan data pada model ${ctx.model} dan bagaimana perbandingan record ini?`,
-                },
-            ];
-        }
-        if (ctx.model) {
-            return [
-                {
-                    icon: "fa-calculator",
-                    label: `Statistik ${ctx.model}`,
-                    prompt: `Hitung total jumlah record dan statistik nilai nominal pada model ${ctx.model} di halaman ini.`,
-                },
-                {
-                    icon: "fa-list-ol",
-                    label: "5 Data Teratas",
-                    prompt: `Tampilkan 5 data teratas beserta detail utamanya dari model ${ctx.model} di halaman ini.`,
-                },
-                {
-                    icon: "fa-pie-chart",
-                    label: "Kelompokkan per Status",
-                    prompt: `Kelompokkan (group by status/state/kategori) data pada model ${ctx.model} beserta totalnya.`,
-                },
-            ];
-        }
-        return [
-            {
-                icon: "fa-tachometer",
-                label: "Ringkasan Eksekutif ERP",
-                prompt: "Berikan ringkasan eksekutif real-time seluruh data di ERP saat ini (Zakat, Wakaf, Akuntansi, LKS, GPER, dan Second Brain).",
-            },
-            {
-                icon: "fa-heart",
-                label: "Total Zakat & Wakaf",
-                prompt: "Berapa total penerimaan donasi zakat, penyaluran zakat, ikrar wakaf, dan nilai aset wakaf saat ini?",
-            },
-            {
-                icon: "fa-book",
-                label: "Cari SOP di Second Brain",
-                prompt: "Tampilkan daftar dokumen SOP dan pedoman penting yang ada di Second Brain.",
-            },
-        ];
+        return buildQuickPrompts(this.uiState.pageContext, this.uiState.capabilities);
     }
 
     async sendQuickPrompt(promptText) {
@@ -436,6 +352,9 @@ export class AiCopilotFloatingPanel extends Component {
             if (res && res.message) {
                 this.uiState.sessionId = res.session_id;
                 this.uiState.sessionName = res.session_name;
+                if (Array.isArray(res.recent_sessions)) {
+                    this.uiState.recentSessions = res.recent_sessions;
+                }
                 this.uiState.messages.push(res.message);
             }
         } catch (err) {
@@ -445,6 +364,7 @@ export class AiCopilotFloatingPanel extends Component {
                 content: `Maaf, terjadi kendala saat memproses permintaan: **${err.message || err}**`,
                 tools_used: [],
                 records: [],
+                response_mode: "fallback",
             });
         } finally {
             this.uiState.loading = false;
@@ -459,8 +379,42 @@ export class AiCopilotFloatingPanel extends Component {
                 this.uiState.pageContext,
             ]);
             this.applySessionData(data);
+            this.uiState.initialized = true;
+            this.uiState.showHistory = false;
         } catch (err) {
             this.notification.add(`Gagal membuat sesi baru: ${err.message || err}`, {
+                type: "danger",
+            });
+        }
+    }
+
+    async selectSession(sessionId) {
+        try {
+            const data = await this.orm.call("ai.copilot.engine", "get_or_create_session", [
+                sessionId,
+            ]);
+            this.applySessionData(data);
+            this.uiState.initialized = true;
+            this.uiState.showHistory = false;
+        } catch (err) {
+            this.notification.add(`Gagal membuka sesi: ${err.message || err}`, {
+                type: "danger",
+            });
+        }
+    }
+
+    async deleteSession(sessionId, ev) {
+        if (ev) {
+            ev.stopPropagation();
+        }
+        try {
+            const data = await this.orm.call("ai.copilot.engine", "delete_session", [
+                sessionId,
+            ]);
+            this.applySessionData(data);
+            this.uiState.initialized = true;
+        } catch (err) {
+            this.notification.add(`Gagal menghapus sesi: ${err.message || err}`, {
                 type: "danger",
             });
         }
@@ -483,6 +437,38 @@ export class AiCopilotFloatingPanel extends Component {
         }
     }
 
+    async copyMessageContent(msg) {
+        const text = msg?.content || "";
+        if (!text) {
+            return;
+        }
+        try {
+            if (navigator.clipboard?.writeText) {
+                await navigator.clipboard.writeText(text);
+            } else {
+                const ta = document.createElement("textarea");
+                ta.value = text;
+                ta.style.position = "fixed";
+                ta.style.opacity = "0";
+                document.body.appendChild(ta);
+                ta.select();
+                document.execCommand("copy");
+                document.body.removeChild(ta);
+            }
+            this.uiState.copiedMsgId = msg.id;
+            if (this._copyTimer) {
+                clearTimeout(this._copyTimer);
+            }
+            this._copyTimer = setTimeout(() => {
+                this.uiState.copiedMsgId = null;
+            }, 1800);
+        } catch (err) {
+            this.notification.add(`Gagal menyalin pesan: ${err.message || err}`, {
+                type: "warning",
+            });
+        }
+    }
+
     openReferencedRecord(rec) {
         if (!rec || !rec.model || !rec.res_id) {
             return;
@@ -497,7 +483,7 @@ export class AiCopilotFloatingPanel extends Component {
     }
 
     renderMarkdown(content) {
-        return formatMarkdownToHtml(content);
+        return markup(formatMarkdownToRawHtml(content));
     }
 
     scrollToBottom() {
@@ -524,13 +510,69 @@ export class AiCopilotStudioWorkspace extends Component {
     });
 
     setup() {
+        this.orm = useService("orm");
         this.action = useService("action");
         this.uiState = sharedCopilotState;
+
+        onMounted(() => {
+            this.loadStudioState();
+        });
     }
 
-    openGlobalDrawer() {
-        this.uiState.pageContext = extractPageContext(this.action);
-        this.uiState.isOpen = true;
+    async loadStudioState() {
+        if (this.uiState.initialized) {
+            return;
+        }
+        try {
+            const data = await this.orm.call("ai.copilot.engine", "get_or_create_session", [
+                this.uiState.sessionId,
+            ]);
+            if (data) {
+                this.uiState.sessionId = data.session_id;
+                this.uiState.sessionName = data.session_name || "Sesi AI Copilot";
+                this.uiState.messages = data.messages || [];
+                this.uiState.recentSessions = data.recent_sessions || [];
+                this.uiState.capabilities = data.capabilities || {};
+                if (data.config) {
+                    this.uiState.config = data.config;
+                }
+                this.uiState.initialized = true;
+            }
+        } catch (err) {
+            console.warn("AI Copilot Studio init warning:", err);
+        }
+    }
+
+    getStudioQuickPrompts() {
+        return buildQuickPrompts({ model: null, res_id: null }, this.uiState.capabilities);
+    }
+
+    async openGlobalDrawer() {
+        await openSharedCopilotDrawer(this.action);
+    }
+
+    async openSessionInDrawer(sessionId) {
+        await openSharedCopilotDrawer(this.action, { sessionId });
+    }
+
+    async launchQuickPrompt(promptText) {
+        await openSharedCopilotDrawer(this.action, { initialPrompt: promptText });
+    }
+
+    async submitStudioPrompt() {
+        const prompt = (this.uiState.studioPrompt || "").trim();
+        if (!prompt) {
+            return;
+        }
+        this.uiState.studioPrompt = "";
+        await openSharedCopilotDrawer(this.action, { initialPrompt: prompt });
+    }
+
+    onStudioKeydown(ev) {
+        if (ev.key === "Enter" && !ev.shiftKey) {
+            ev.preventDefault();
+            this.submitStudioPrompt();
+        }
     }
 }
 

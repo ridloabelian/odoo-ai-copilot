@@ -17,5 +17,17 @@
             <field name="key">odoo_ai_copilot.max_tool_loops</field>
             <field name="value">4</field>
         </record>
+        <record id="config_ai_copilot_timeout" model="ir.config_parameter">
+            <field name="key">odoo_ai_copilot.timeout</field>
+            <field name="value">45</field>
+        </record>
+        <record id="config_ai_copilot_response_language" model="ir.config_parameter">
+            <field name="key">odoo_ai_copilot.response_language</field>
+            <field name="value">id</field>
+        </record>
+        <record id="config_ai_copilot_custom_instructions" model="ir.config_parameter">
+            <field name="key">odoo_ai_copilot.custom_instructions</field>
+            <field name="value"></field>
+        </record>
     </data>
 </odoo>

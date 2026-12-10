@@ -111,6 +111,37 @@
     gap: 8px;
 }
 
+/* History & Config Collapsible Panels */
+.o_ai_history_panel,
+.o_ai_config_panel {
+    background: #f8fafc;
+    color: #1e293b;
+}
+
+.o_ai_session_item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 10px;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    background: #ffffff;
+    color: #1e293b;
+    cursor: pointer;
+    transition: all 0.15s ease;
+
+    &:hover {
+        background: #ecfdf5;
+        border-color: #34d399;
+    }
+
+    &.o_ai_session_active {
+        background: #ecfdf5;
+        border-color: #10b981;
+    }
+}
+
 /* Quick Prompt Chips */
 .o_ai_quick_chips {
     display: flex;
@@ -206,6 +237,38 @@
     }
 }
 
+.o_ai_blockquote {
+    border-left: 3px solid #10b981;
+    background: #f0fdf4;
+    padding: 4px 10px;
+    margin: 6px 0;
+    border-radius: 0 6px 6px 0;
+    color: #334155;
+}
+
+.o_ai_msg_actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 6px;
+    padding-top: 5px;
+    border-top: 1px dashed #e2e8f0;
+}
+
+.o_ai_fallback_badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    background: #fef3c7;
+    color: #92400e;
+    border: 1px solid #fcd34d;
+    border-radius: 6px;
+    padding: 1px 6px;
+    font-size: 10.5px;
+    font-weight: 600;
+}
+
 /* Tool & Record Badges inside Assistant Bubble */
 .o_ai_tool_badge {
     display: inline-flex;
@@ -247,6 +310,11 @@
     border-top: 1px solid #e2e8f0;
 }
 
+/* Studio Workspace Surface */
+.o_ai_studio_surface {
+    background: #f8fafc;
+}
+
 /* Dark Mode Support */
 body.o_dark_mode {
     .o_ai_copilot_drawer {
@@ -258,6 +326,30 @@ body.o_dark_mode {
         background: #064e3b;
         border-bottom-color: #047857;
         color: #d1fae5;
+    }
+    .o_ai_history_panel,
+    .o_ai_config_panel {
+        background: #1e293b;
+        color: #f1f5f9;
+        border-bottom-color: #334155 !important;
+
+        .form-control,
+        .form-select {
+            background: #0f172a;
+            color: #f1f5f9;
+            border-color: #475569;
+        }
+    }
+    .o_ai_session_item {
+        background: #0f172a;
+        border-color: #334155;
+        color: #f1f5f9;
+
+        &:hover,
+        &.o_ai_session_active {
+            background: #064e3b;
+            border-color: #10b981;
+        }
     }
     .o_ai_quick_chips {
         background: #1e293b;
@@ -287,8 +379,35 @@ body.o_dark_mode {
             border-color: #475569;
         }
     }
+    .o_ai_blockquote {
+        background: #0f172a;
+        color: #e2e8f0;
+    }
+    .o_ai_msg_actions {
+        border-top-color: #334155;
+    }
+    .o_ai_fallback_badge {
+        background: #451a03;
+        color: #fde68a;
+        border-color: #b45309;
+    }
     .o_ai_composer {
         background: #0f172a;
         border-top-color: #334155;
+    }
+    .o_ai_studio_surface {
+        background: #0b1120;
+        color: #f1f5f9;
+    }
+    .o_ai_studio_card {
+        background: #1e293b !important;
+        color: #f1f5f9;
+        border-color: #334155 !important;
+
+        .form-control {
+            background: #0f172a;
+            color: #f1f5f9;
+            border-color: #475569;
+        }
     }
 }

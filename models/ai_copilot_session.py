@@ -64,4 +64,13 @@ class AiCopilotMessage(models.Model):
     context_page_title = fields.Char(string="Judul Halaman")
     tools_used_json = fields.Text(string="Tools yang Dipanggil (JSON)")
     records_json = fields.Text(string="Referensi Record (JSON)")
+    response_mode = fields.Selection(
+        selection=[
+            ("llm", "LLM"),
+            ("fallback", "Local Fallback"),
+        ],
+        string="Mode Respons",
+        default="llm",
+    )
+    latency_ms = fields.Integer(string="Latensi (ms)", default=0)
     create_date = fields.Datetime(string="Waktu", readonly=True)
